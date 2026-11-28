@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animal Rescue Management System</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, sans-serif; background: #f3f6f2; color: #1f2a22; }
+  header { background: #2f6b45; color: white; padding: 20px 16px; text-align: center; }
+  header h1 { margin: 0; font-size: 1.5rem; }
+  main { max-width: 900px; margin: auto; padding: 16px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { padding: 9px 14px; border: 0; border-radius: 6px; background: #2f6b45; color: white; cursor: pointer; }
+  nav button { background: #dce7dc; color: #1f2a22; }
+  nav button.active { background: #2f6b45; color: white; }
+  button.danger { background: #a83232; }
+  .box { background: white; padding: 16px; border-radius: 8px; margin-top: 16px; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: end; }
+  label { font-size: .85rem; display: grid; gap: 4px; }
+  input, select { width: 100%; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  th, td { padding: 8px; border-bottom: 1px solid #ddd; text-align: left; }
+  @media print { nav, button { display: none; } .scroll { overflow: visible; } th, td { font-size: 11px; } }
+  td button { margin: 2px; padding: 6px 10px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: white; padding: 16px; border-radius: 8px; margin-top: 16px; text-align: center; }
+  .card b { display: block; font-size: 2rem; color: #2f6b45; }
+</style>
+</head>
+<body>
+<header><h1>🐾 Animal Rescue Management System</h1></header>
+<main>
+  <nav id="nav"></nav>
+  <div id="page"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.111.0/dist/umd/supabase.js"></script>
+<script>
+// ===== 1. THE TABLES: each table has fields (columns) =====
+const TABLES = {
+  animals: { title: "Animal Registration", fields: [
+    { name: "name", label: "Animal name" },
+    { name: "species", label: "Species", options: ["Dog", "Cat", "Rabbit", "Bird", "Other"] },
+    { name: "age", label: "Age in years", type: "number" },
+    { name: "details", label: "Description" }
+  ]},
+  rescues: { title: "Rescue Records", fields: [
+    { name: "animal_id", label: "Animal", link: "animals" },
+    { name: "rescue_date", label: "Rescue date", type: "date" },
+    { name: "location", label: "Location" },
+    { name: "details", label: "Rescue details" }
+  ]},
+  vaccinations: { title: "Vaccination Records", fields: [
+    { name: "animal_id", label: "Animal", link: "animals" },
+    { name: "vaccine_name", label: "Vaccine name" },
+    { name: "vaccination_date", label: "Vaccination date", type: "date" }
+  ]},
+  adoptions: { title: "Adoption Records", fields: [
+    { name: "animal_id", label: "Animal", link: "animals" },
+    { name: "adopter_name", label: "Adopter name" },
+    { name: "phone", label: "Phone" },
+    { name: "address", label: "Address" },
+    { name: "status", label: "Adoption status", options: ["Pending", "Adopted"] },
+    { name: "adoption_date", label: "Date recorded", type: "date" }
+  ]}
+};
+
+// ===== 2. CONNECT TO SUPABASE: paste your two values here =====
+const SUPABASE_URL = "PASTE_PROJECT_URL_HERE";
+const SUPABASE_KEY = "PASTE_PUBLISHABLE_KEY_HERE"; // never paste a secret or service_role key
+
+// ===== 3. LOAD DATA from the online database =====
+let db = { animals: [], rescues: [], vaccinations: [], adoptions: [] };
+let client = null;
+let user = null;   // the logged-in admin
+let notice = "Loading...";
+
+async function loadData() {
+  for (const name of Object.keys(db)) {
+    const { data, error } = await client.from(name).select("*").order("id");
+    if (error) throw error;
+    db[name] = data;
+  }
+}
+
+async function start() {
+  render();
+  try {
+    if (SUPABASE_URL.startsWith("PASTE")) throw new Error("Add your Supabase URL and key in index.html.");
+    client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const { data } = await client.auth.getSession();
+    user = data.session?.user || null;
+    await loadData();
+    notice = "";
+  } catch (e) { notice = "Database problem: " + e.message; }
+  render();
+}
+
+async function login(event) {
+  event.preventDefault();
+  if (!client) return alert(notice);
+  const form = new FormData(event.target);
+  const { data, error } = await client.auth.signInWithPassword({ email: form.get("email"), password: form.get("password") });
+  if (error) return alert(error.message);
+  user = data.user;
+  render();
+}
+
+async function logout() {
+  const { error } = await client.auth.signOut();
+  if (error) return alert(error.message);
+  user = null; editId = null;
+  render();
+}
+
+let current = "dashboard";
+let editId = null;
+let search = "";
+
+// Makes typed text safe to show on the page
+function safe(text) {
+  return String(text).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+}
+const find = (table, id) => db[table].find(r => r.id === id);
+const hasAdoption = animalId => db.adoptions.some(a => a.animal_id === animalId);
+const statusOf = animalId => db.adoptions.find(a => a.animal_id === animalId)?.status || "No adoption record";
+// Shows a name instead of an ID number
+function show(field, row) {
+  if (field.link) return find(field.link, row[field.name]).name + " (ID " + row[field.name] + ")";
+  return row[field.name];
+}
+
+// ===== 4. DRAW THE SCREEN =====
+function render() {
+  const tabs = [["dashboard", "Dashboard"], ...Object.keys(TABLES).map(k => [k, TABLES[k].title]),
+                ["find", "Search Animals"], ["reports", "Reports"]];
+  document.getElementById("nav").innerHTML = tabs.map(([k, t]) =>
+    `<button class="${k === current ? "active" : ""}" onclick="openPage('${k}')">${t}</button>`).join("");
+  const page = document.getElementById("page");
+  if (notice) { page.innerHTML = `<div class="box">${safe(notice)}</div>`; return; }
+
+  if (current === "dashboard") {
+    const adopted = db.adoptions.filter(a => a.status === "Adopted").length;
+    const cards = [["Total animals", db.animals.length], ["Adopted", adopted],
+                   ...Object.keys(TABLES).slice(1).map(k => [TABLES[k].title, db[k].length]),
+                   ["Total records", Object.values(db).reduce((sum, rows) => sum + rows.length, 0)]];
+    page.innerHTML = `<div class="cards">${cards.map(c => `<div class="card"><b>${c[1]}</b>${c[0]}</div>`).join("")}</div>
+      <div class="box"><p>Manage animals, rescues, vaccinations and adoptions.</p>
+      <p><small>This is a class demo. Anyone with the link can view the records, so use made-up information only.</small></p></div>
+      <div class="box">${user
+        ? `<p>Logged in as admin.</p><button onclick="logout()">Log out</button>`
+        : `<h2>Admin login</h2><form onsubmit="login(event)"><label>Email<input name="email" type="email" required></label>
+           <label>Password<input name="password" type="password" required></label><button>Log in</button></form>`}</div>`;
+    return;
+  }
+
+  if (current === "find") {
+    page.innerHTML = `<div class="box"><h2>Search Animals</h2>
+      <label>Type an animal name or ID<input value="${safe(search)}" oninput="search = this.value; findAnimals()"></label>
+      <div class="scroll" id="results"></div></div>`;
+    findAnimals();
+    return;
+  }
+
+  if (current === "reports") {
+    page.innerHTML = `<div class="box"><button onclick="window.print()">Print report</button></div>` +
+      Object.keys(TABLES).map(k => `<div class="box"><h2>${TABLES[k].title} (${db[k].length})</h2>
+        <div class="scroll">${makeTable(k, db[k])}</div></div>`).join("");
+    return;
+  }
+
+  const table = TABLES[current];
+  const old = editId ? find(current, editId) : {};
+
+  const inputs = table.fields.map(f => {
+    const value = old[f.name] ?? "";
+    let choices = null;
+    if (f.options) choices = f.options.map(o => [o, o]);
+    if (f.link) choices = db[f.link]
+      // an animal can have only one adoption record
+      .filter(r => current !== "adoptions" || !hasAdoption(r.id) || r.id === value)
+      .map(r => [r.id, r.name + " (ID " + r.id + ")"]);
+    const control = choices
+      ? `<select name="${f.name}" required><option value="">Choose...</option>${choices.map(([v, t]) =>
+          `<option value="${safe(v)}" ${v === value ? "selected" : ""}>${safe(t)}</option>`).join("")}</select>`
+      : `<input name="${f.name}" type="${f.type || "text"}" value="${safe(value)}" ${f.type === "number" ? 'min="0" step="1"' : ""} required>`;
+    return `<label>${f.label}${control}</label>`;
+  }).join("");
+
+  page.innerHTML = `
+    <div class="box" ${user ? "" : "hidden"}><h2>${editId ? "Edit record" : "Add record"}: ${table.title}</h2>
+      <form onsubmit="submitForm(event)">${inputs}
+        <button type="submit">${editId ? "Update" : "Add"}</button>
+        ${editId ? `<button type="button" onclick="openPage(current)">Cancel</button>` : ""}
+      </form></div>
+    <div class="box"><input id="search" placeholder="Search..." value="${safe(search)}" oninput="search = this.value; drawRows()">
+      <div class="scroll" id="list"></div></div>`;
+  drawRows();
+}
+
+// Builds a table. withButtons adds Edit and Delete for the admin
+function makeTable(name, records, withButtons = false) {
+  const fields = TABLES[name].fields;
+  const status = name === "animals";
+  const buttons = withButtons && user;
+  const heads = ["ID", ...fields.map(f => f.label), ...(status ? ["Adoption status"] : []), ...(buttons ? ["Actions"] : [])];
+  const body = records.map(r => {
+    const cells = [r.id, ...fields.map(f => show(f, r)), ...(status ? [statusOf(r.id)] : [])];
+    return `<tr>${cells.map(c => `<td>${safe(c)}</td>`).join("")}
+      ${buttons ? `<td><button onclick="startEdit(${r.id})">Edit</button><button class="danger" onclick="removeRow(${r.id})">Delete</button></td>` : ""}</tr>`;
+  }).join("") || `<tr><td colspan="${heads.length}">No records found.</td></tr>`;
+  return `<table><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr>${body}</table>`;
+}
+
+function drawRows() {
+  const rows = db[current].filter(r =>
+    [r.id, ...TABLES[current].fields.map(f => show(f, r))].join(" ").toLowerCase().includes(search.toLowerCase()));
+  document.getElementById("list").innerHTML = makeTable(current, rows, true);
+}
+
+// A number searches by exact ID. Anything else searches by name
+function findAnimals() {
+  const text = search.trim().toLowerCase();
+  const rows = db.animals.filter(a => /^\d+$/.test(text)
+    ? a.id === Number(text) : a.name.toLowerCase().includes(text));
+  document.getElementById("results").innerHTML = makeTable("animals", rows);
+}
+
+// ===== 5. ACTIONS: Create, Update, Delete =====
+function openPage(name) { current = name; editId = null; search = ""; render(); }
+function startEdit(id) { editId = id; render(); window.scrollTo(0, 0); }
+
+async function submitForm(event) {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const record = {};
+  for (const f of TABLES[current].fields) {
+    const value = form.get(f.name).trim();
+    if (!value) return alert("Please fill in: " + f.label);
+    record[f.name] = (f.link || f.type === "number") ? Number(value) : value;
+  }
+  const query = editId
+    ? client.from(current).update(record).eq("id", editId)
+    : client.from(current).insert(record);
+  await finish(query);
+}
+
+// Sends a change to the database, then reloads the records
+async function finish(query) {
+  const { data, error } = await query.select();
+  if (error) return alert("Not saved: " + error.message);
+  if (!data.length) return alert("Nothing changed. Please log in again.");
+  try { await loadData(); } catch (e) { notice = "Saved, but could not reload. Refresh the page."; }
+  openPage(current);
+}
+
+async function removeRow(id) {
+  // protect linked records (like a foreign key)
+  if (current === "animals" && ["rescues", "vaccinations", "adoptions"].some(t => db[t].some(r => r.animal_id === id)))
+    return alert("Cannot delete: this animal has other records. Delete those first.");
+  if (!confirm("Delete this record?")) return;
+  await finish(client.from(current).delete().eq("id", id));
+}
+
+start();
+</script>
+</body>
+</html>
