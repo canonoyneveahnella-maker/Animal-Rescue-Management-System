@@ -90,8 +90,8 @@ const TABLES = {
 };
 
 // ===== 2. CONNECT TO SUPABASE: paste your two values here =====
-const SUPABASE_URL = "PASTE_PROJECT_URL_HERE";
-const SUPABASE_KEY = "PASTE_PUBLISHABLE_KEY_HERE"; // never paste a secret or service_role key
+const SUPABASE_URL = "https://dukdsdkbxfidvmnkytvr.supabase.co";
+const SUPABASE_KEY = "sb_publishable_hfFaCPlcsee7kTRxLDXPtg_D2M4dCTz"; // never paste a secret or service_role key
 
 // ===== 3. LOAD DATA from the online database =====
 let db = { animals: [], rescues: [], vaccinations: [], adoptions: [] };
