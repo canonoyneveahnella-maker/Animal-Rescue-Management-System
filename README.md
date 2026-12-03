@@ -21,4 +21,4 @@ A class project built with HTML, CSS, JavaScript and Supabase (PostgreSQL).
 3. In `index.html`, add your Project URL and publishable key. Never add a secret or service_role key, or any password.
 4. Publish on Netlify.
 
-Anyone with the website link can view the records. Use made-up information only.
+Anyone with the website link can view the records.
